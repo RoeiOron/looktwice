@@ -1,0 +1,4 @@
+{
+  "description": "Registrable domains (or full hostnames) that are always flagged as high risk. Add confirmed phishing domains here, one per entry, lowercase.",
+  "domains": []
+}

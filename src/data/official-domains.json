@@ -1,0 +1,18 @@
+{
+  "Steam": ["steampowered.com", "steamcommunity.com", "steamstatic.com", "steam-chat.com", "steamgames.com", "steamusercontent.com", "steamserver.net", "valvesoftware.com", "s.team"],
+  "Roblox": ["roblox.com", "rbxcdn.com", "robloxlabs.com"],
+  "Discord": ["discord.com", "discord.gg", "discordapp.com", "discordapp.net", "discord.gift", "discord.media", "discord.new", "discordstatus.com", "dis.gd"],
+  "Epic Games": ["epicgames.com", "epicgames.dev", "unrealengine.com", "fortnite.com"],
+  "Battle.net": ["battle.net", "blizzard.com"],
+  "Riot Games": ["riotgames.com", "leagueoflegends.com", "playvalorant.com"],
+  "Xbox": ["xbox.com"],
+  "PlayStation": ["playstation.com"],
+  "Nintendo": ["nintendo.com"],
+  "EA": ["ea.com"],
+  "Ubisoft": ["ubisoft.com"],
+  "Twitch": ["twitch.tv"],
+  "GOG": ["gog.com"],
+  "Minecraft": ["minecraft.net"],
+  "Rockstar": ["rockstargames.com"],
+  "FACEIT": ["faceit.com"]
+}

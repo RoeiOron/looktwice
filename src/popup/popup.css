@@ -1,0 +1,44 @@
+:root {
+  --bg: #0f1115;
+  --card: #181b22;
+  --text: #e6e8ee;
+  --muted: #8b91a1;
+  --safe: #16a34a;
+  --low: #65a30d;
+  --medium: #d97706;
+  --high: #dc2626;
+  font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+body { margin: 0; width: 340px; padding: 12px; background: var(--bg); color: var(--text); }
+h1 { font-size: 16px; margin: 0 0 10px; letter-spacing: 0.3px; }
+h2 { font-size: 13px; margin: 0 0 6px; color: var(--muted); font-weight: 600; }
+.card { background: var(--card); border-radius: 10px; padding: 12px; margin-bottom: 10px; border-left: 4px solid transparent; }
+.row { display: flex; align-items: center; justify-content: space-between; }
+.pill { font-weight: 700; text-transform: uppercase; font-size: 11px; padding: 3px 8px; border-radius: 999px; background: var(--muted); color: #fff; }
+.score { color: var(--muted); font-variant-numeric: tabular-nums; }
+.host { font-family: ui-monospace, monospace; word-break: break-all; margin: 8px 0; }
+.muted { color: var(--muted); margin: 0; }
+ul { margin: 0; padding-left: 18px; }
+li { margin: 3px 0; }
+#allowlist { list-style: none; padding: 0; }
+#allowlist li { display: flex; justify-content: space-between; align-items: center; font-family: ui-monospace, monospace; }
+button { margin-top: 10px; background: #2a2f3a; color: var(--text); border: 0; border-radius: 6px; padding: 6px 10px; cursor: pointer; font: inherit; }
+button:hover { background: #353b48; }
+#allowlist button { margin: 0; padding: 2px 8px; }
+
+[data-level="safe"] { border-left-color: var(--safe); }
+[data-level="safe"] .pill { background: var(--safe); }
+[data-level="low"] { border-left-color: var(--low); }
+[data-level="low"] .pill { background: var(--low); }
+[data-level="medium"] { border-left-color: var(--medium); }
+[data-level="medium"] .pill { background: var(--medium); }
+[data-level="high"] { border-left-color: var(--high); }
+[data-level="high"] .pill { background: var(--high); }
+
+.note { margin: 10px 0 0; color: var(--text); }
+.small { font-size: 12px; margin-top: 6px; }
+.confirm-row { display: flex; gap: 8px; }
+button.danger { background: #7f1d1d; }
+button.danger:hover { background: #991b1b; }
+button:focus-visible { outline: 2px solid #60a5fa; outline-offset: 2px; }

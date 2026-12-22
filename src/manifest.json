@@ -1,0 +1,29 @@
+{
+  "manifest_version": 3,
+  "name": "LookTwice",
+  "version": "0.3.1",
+  "description": "Warns you before you open a lookalike phishing link to Steam, Roblox, Discord, Epic and other gaming sites.",
+  "action": {
+    "default_title": "LookTwice",
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "service_worker": "service-worker.js"
+  },
+  "permissions": [
+    "storage",
+    "tabs"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_start"
+    }
+  ]
+}

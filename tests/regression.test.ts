@@ -1,0 +1,135 @@
+// Labeled regression set (v0.3). Inputs are strings only; nothing is fetched.
+// Lookalikes use reserved .test / .invalid / .example names or plain strings.
+// "warn" means medium or high (the levels that show a badge); "quiet" means safe or low.
+
+import { describe, expect, it } from "vitest";
+import { detect, parseTarget } from "../src/detector";
+
+type Expect = "safe" | "quiet" | "warn" | "high";
+
+function check(input: string, want: Expect, code?: string) {
+  const v = detect(input);
+  const why = `${input} -> ${v.level} ${v.score} ${JSON.stringify(v.reasons.map((r) => r.code))}`;
+  if (want === "safe") expect(v.level, why).toBe("safe");
+  if (want === "quiet") expect(["safe", "low"], why).toContain(v.level);
+  if (want === "warn") expect(["medium", "high"], why).toContain(v.level);
+  if (want === "high") expect(v.level, why).toBe("high");
+  if (code) expect(v.reasons.map((r) => r.code), why).toContain(code);
+}
+
+const table = (rows: [string, Expect, string?][]) => it.each(rows)("%s -> %s", (i, w, c) => check(i, w, c));
+
+describe("official hosts and their real subdomains", () => {
+  table([
+    ["https://store.steampowered.com/app/730", "safe", "official"],
+    ["https://help.steampowered.com/en/", "safe", "official"],
+    ["https://steamcommunity.com/tradeoffer/new/", "safe", "official"],
+    ["https://www.roblox.com/home", "safe", "official"],
+    ["https://create.roblox.com/docs", "safe", "official"],
+    ["https://cdn.discordapp.com/attachments/1/2/a.png", "safe", "official"],
+    ["https://discord.gg/invite", "safe", "official"],
+    ["https://store.epicgames.com/en-US/free-games", "safe", "official"],
+    ["https://eu.battle.net/login", "safe", "official"],
+    ["https://www.twitch.tv/directory", "safe", "official"],
+  ]);
+});
+
+describe("legitimate brand mentions and fan sites stay below the warning line", () => {
+  table([
+    ["https://roblox.fandom.com/wiki/Robux", "quiet"], // v0.3: was medium
+    ["https://minecraft.fandom.com/wiki/Creeper", "quiet"], // v0.3: was medium
+    ["https://steamcharts.com/app/730", "quiet"], // v0.3: was medium (2-edit "typo" of steamgames)
+    ["https://steamdb.info/app/730/", "quiet"],
+    ["https://discordbots.org/", "quiet"],
+    ["https://robloxden.com/", "quiet"],
+    ["https://www.reddit.com/r/roblox/comments/abc/free_robux_scam_warning/", "safe"],
+    ["https://en.wikipedia.org/wiki/Steam_(service)", "safe"],
+    ["https://github.com/discord/discord-api-docs", "safe"],
+    ["https://www.youtube.com/watch?v=abc", "safe"],
+  ]);
+});
+
+describe("unrelated sites", () => {
+  table([
+    ["https://example.com/", "safe"],
+    ["https://news.ycombinator.com/", "safe"],
+    ["https://www.bbc.co.uk/news", "safe"],
+    ["https://docs.example.test/getting-started", "safe"],
+    ["https://www.freecodecamp.org/", "quiet"],
+  ]);
+});
+
+describe("synthetic lookalikes", () => {
+  table([
+    ["https://steamcommunity.com.example.test/login", "warn", "subdomain-impersonation"],
+    ["https://steamcommunity.com-trade.invalid/", "warn", "subdomain-impersonation"],
+    ["https://login.roblox.com.verify.example.test/", "warn", "subdomain-impersonation"],
+    ["https://stearncommunity.test/", "high", "homoglyph"],
+    ["https://d1sc0rd.test/", "high", "homoglyph"],
+    ["https://steamcommnuity.test/", "warn", "typosquat"],
+    ["https://r0blox.example.test/", "warn", "subdomain-impersonation"],
+    ["https://free-robux.test/", "warn", "brand-name"],
+    ["https://discord-nitro.invalid/", "warn", "brand-combo"],
+    ["https://discord.com@example.test/", "high", "userinfo-trick"], // v0.3: was safe
+    ["https://steamcommunity.com%40login@example.test/", "high", "userinfo-trick"],
+  ]);
+
+  it("names the real destination in the userinfo reason", () => {
+    const v = detect("https://discord.com@example.test/");
+    expect(v.hostname).toBe("example.test");
+    expect(v.reasons[0]?.message).toContain("example.test");
+  });
+
+  it("does not match a brand domain inside a longer label", () => {
+    // "idea.com" contains "ea.com" but is not EA.
+    expect(detect("https://idea.com.example.test/").reasons.map((r) => r.code)).not.toContain("subdomain-impersonation");
+  });
+});
+
+describe("URL normalization", () => {
+  table([
+    ["HTTPS://STORE.STEAMPOWERED.COM/", "safe", "official"], // case
+    ["https://steamcommunity.com./id/x", "safe", "official"], // trailing dot
+    ["https://steamcommunity.com:8443/", "safe", "official"], // port
+    ["steamcommunity.com", "safe", "official"], // bare host
+    ["https://ROBLOX.ＣＯＭ/", "safe", "official"], // full-width letters fold to ASCII
+    ["https://steamcommunity。com/", "safe", "official"], // ideographic full stop
+    ["javascript:alert(1)", "safe", "not-web"],
+    ["data:text/html,hi", "safe", "not-web"],
+    ["ftp://roblox.com/", "safe", "not-web"],
+    ["https://", "safe", "not-web"],
+    ["https://exa mple.test/", "safe", "not-web"],
+    ["", "safe", "not-web"],
+  ]);
+
+  it("reports the normalized hostname", () => {
+    expect(parseTarget("https://Steamcommunity.COM.:443/x")?.hostname).toBe("steamcommunity.com");
+    expect(parseTarget("https://discord.com@example.test/")?.userinfo).toBe("discord.com");
+  });
+});
+
+describe("registrable-domain boundaries", () => {
+  it.each([
+    ["https://a.b.c.example.test/", "example.test"],
+    ["https://shop.example.co.uk/", "example.co.uk"],
+    ["https://steamcommunity.com.example.test/", "example.test"],
+    ["https://steamcommunity.com-trade.invalid/", "com-trade.invalid"],
+  ])("%s -> %s", (input, domain) => {
+    expect(parseTarget(input)?.registrableDomain).toBe(domain);
+  });
+
+  table([
+    ["https://steamcommunity.co.uk/", "warn", "other-tld"],
+    ["https://notsteamcommunity.test/", "quiet"],
+  ]);
+});
+
+describe("Unicode and mixed-script names given as strings", () => {
+  table([
+    ["https://rоblox.test/", "high", "mixed-scripts"], // Cyrillic о
+    ["https://ѕteamcommunity.test/", "high", "homoglyph"], // Cyrillic ѕ
+    ["https://discоrd.example.test/", "warn", "subdomain-impersonation"], // lookalike as subdomain
+    ["https://日本.example/", "quiet", "non-ascii"], // non-Latin name alone is not a warning
+    ["https://пример.test/", "quiet"],
+  ]);
+});

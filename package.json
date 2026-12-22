@@ -1,0 +1,25 @@
+{
+  "name": "looktwice",
+  "version": "0.3.1",
+  "description": "Chrome extension that warns gamers about lookalike phishing links",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "watch": "node scripts/build.mjs --watch",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "@types/chrome": "^0.3.10",
+    "@types/node": "^26.6.11",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "tldts": "^7.6.4"
+  },
+  "private": true,
+  "type": "module"
+}

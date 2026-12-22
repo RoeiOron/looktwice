@@ -1,0 +1,5 @@
+{
+  "brands": ["steam", "valve", "roblox", "robux", "discord", "epicgames", "fortnite", "battlenet", "blizzard", "riotgames", "valorant", "leagueoflegends", "xbox", "playstation", "nintendo", "ubisoft", "twitch", "minecraft", "rockstar", "faceit", "csgo"],
+  "lureKeywords": ["free", "robux", "skin", "skins", "gift", "gifts", "nitro", "giveaway", "claim", "trade", "trading", "drop", "drops", "bonus", "case", "cases", "knife", "reward", "rewards", "promo", "generator", "gen", "hack", "login", "signin", "verify", "verification", "secure", "account", "support", "airdrop", "vote", "tournament"],
+  "suspiciousTlds": ["xyz", "top", "tk", "ml", "ga", "cf", "gq", "icu", "buzz", "fun", "monster", "club", "online", "site", "live", "shop", "click", "link", "gift", "pw", "rest", "cyou", "sbs", "cfd", "lol", "store", "ru", "su"]
+}

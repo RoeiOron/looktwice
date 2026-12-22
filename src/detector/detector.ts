@@ -1,0 +1,476 @@
+/**
+ * Link risk scoring.
+ *
+ *   detect("https://steamcommunity.com.evil.xyz/login")
+ *   // → { level: "high", score: 80, reasons: [...] }
+ *
+ * Trusted and official hosts return early as safe. Every other host runs through
+ * a fixed sequence of checks; each finding adds a weighted reason (see POINTS).
+ * The capped sum maps to a risk level.
+ *
+ * Pure string logic: no browser or network APIs, so it is unit-tested directly.
+ */
+
+import officialData from "../data/official-domains.json";
+import blocklistData from "../data/blocklist.json";
+import heuristicsData from "../data/heuristics.json";
+import { editDistance } from "./levenshtein";
+import { hasMixedScripts, hasNonAscii, skeleton } from "./homoglyph";
+import { isSameOrSubdomain, parseTarget, type ParsedTarget } from "./normalize";
+
+// ─── Types ───────────────────────────────────────────────────────────────────
+
+export type RiskLevel = "safe" | "low" | "medium" | "high";
+
+export interface Reason {
+  code: ReasonCode;
+  message: string; // user-facing explanation
+  weight: number; // points added to the score
+}
+
+export type ReasonCode =
+  | "not-web" // not an http(s) URL
+  | "official"
+  | "allowlisted" // trusted by the user
+  | "blocklisted"
+  | "ip-address"
+  | "non-ascii"
+  | "mixed-scripts" // e.g. Latin + Cyrillic in one label
+  | "homoglyph" // visually identical to an official name
+  | "typosquat"
+  | "other-tld" // official name, different suffix
+  | "brand-combo" // official name plus extra words
+  | "brand-name" // brand keyword in an unrelated domain
+  | "subdomain-impersonation"
+  | "subdomain-brand"
+  | "suspicious-tld"
+  | "lure-keyword"
+  | "lure-path"
+  | "deep-subdomain"
+  | "many-hyphens"
+  | "brand-bait" // brand + lure keyword
+  | "userinfo-trick"; // "brand.com@other.site"
+
+export interface Verdict {
+  hostname: string; // ASCII (punycode) form
+  displayHostname: string; // Unicode form
+  registrableDomain: string; // eTLD+1, e.g. "evil.xyz"
+  score: number; // 0–100
+  level: RiskLevel;
+  reasons: Reason[]; // highest weight first
+  brand?: string; // brand owned (official) or imitated (lookalike)
+}
+
+/** Data the detector scores against; defaults come from src/data/. */
+export interface DetectorConfig {
+  official: Record<string, string[]>; // brand → official domains
+  blocklist: string[];
+  brands: string[];
+  lureKeywords: string[];
+  suspiciousTlds: string[];
+}
+
+export interface DetectOptions {
+  allowlist?: string[]; // user-trusted domains ("Trusted sites" in the popup)
+  config?: DetectorConfig; // override for tests
+}
+
+export const defaultConfig: DetectorConfig = {
+  official: officialData,
+  blocklist: blocklistData.domains,
+  brands: heuristicsData.brands,
+  lureKeywords: heuristicsData.lureKeywords,
+  suspiciousTlds: heuristicsData.suspiciousTlds,
+};
+
+// ─── Points and levels ───────────────────────────────────────────────────────
+
+/** Points per finding. All tuning happens here. */
+const POINTS = {
+  blocklisted: 100,
+  textBeforeAtNamesBrand: 70, // discord.com@evil.test
+  textBeforeAt: 30, // anything@evil.test
+  ipAddress: 30,
+  nonEnglishLetters: 20,
+  mixedAlphabets: 30,
+  looksIdentical: 70, // d1sc0rd, stearncommunity ("rn" looks like "m")
+  oneLetterTypo: 60, // roblex
+  twoLetterTypo: 50, // only for long names
+  officialNameOtherEnding: 55, // steamcommunity.ru
+  officialNamePlusWords: 50, // discord-nitro
+  officialNameInsideLongerName: 35, // robloxden: often a fan site, so kept low
+  brandWord: 40, // free-robux
+  brandInsideWord: 15, // steamdb
+  officialDomainInFront: 65, // steamcommunity.com.evil.xyz
+  lookalikeInFront: 55, // r0blox.evil.test
+  brandInFront: 30, // roblox.fandom.com: fan sites do this too
+  manySubdomains: 10,
+  cheapEnding: 15,
+  baitWordEach: 10,
+  baitWordMax: 30,
+  pathWordEach: 5,
+  pathWordMax: 15,
+  manyHyphens: 10,
+  brandPlusBait: 10,
+};
+
+export const THRESHOLDS = { low: 15, medium: 40, high: 70 } as const;
+
+export function levelFor(score: number): RiskLevel {
+  if (score >= THRESHOLDS.high) return "high";
+  if (score >= THRESHOLDS.medium) return "medium";
+  if (score >= THRESHOLDS.low) return "low";
+  return "safe";
+}
+
+// ─── Entry point ─────────────────────────────────────────────────────────────
+
+export function detect(input: string, options: DetectOptions = {}): Verdict {
+  const config = options.config ?? defaultConfig;
+  const target = parseTarget(input);
+
+  if (!target) {
+    return {
+      hostname: "",
+      displayHostname: "",
+      registrableDomain: "",
+      score: 0,
+      level: "safe",
+      reasons: [{ code: "not-web", message: "Not a web address", weight: 0 }],
+    };
+  }
+
+  const names = {
+    hostname: target.hostname,
+    displayHostname: target.unicodeHostname,
+    registrableDomain: target.registrableDomain,
+  };
+
+  // Trusted and official hosts (including their subdomains) short-circuit as safe.
+  const trusted = (options.allowlist ?? []).find((site) => isSameOrSubdomain(target.hostname, site.toLowerCase()));
+  if (trusted) {
+    const reason: Reason = { code: "allowlisted", message: `You allowed ${trusted}`, weight: 0 };
+    return { ...names, score: 0, level: "safe", reasons: [reason] };
+  }
+
+  const officialNames = officialNamesFrom(config);
+  const official = officialNames.find((entry) => isSameOrSubdomain(target.hostname, entry.domain));
+  if (official) {
+    const reason: Reason = { code: "official", message: `Official ${official.brand} domain`, weight: 0 };
+    return { ...names, score: 0, level: "safe", reasons: [reason], brand: official.brand };
+  }
+
+  // Order matters: the path-keyword and brand+bait checks depend on earlier findings.
+  const found: Findings = { reasons: [] };
+  checkBlocklist(target, config, found);
+  checkTextBeforeAt(target, officialNames, config, found);
+  checkIpAddress(target, found);
+  checkLetters(target, found);
+  checkLookalikeName(target, officialNames, config, found);
+  checkSubdomain(target, officialNames, config, found);
+  checkCheapEnding(target, config, found);
+  checkBaitWords(target, config, found);
+  checkHyphens(target, found);
+  checkBrandPlusBait(target, config, found);
+
+  let score = 0;
+  for (const reason of found.reasons) score += reason.weight;
+  score = Math.min(100, score);
+  found.reasons.sort((a, b) => b.weight - a.weight);
+
+  return { ...names, score, level: levelFor(score), reasons: found.reasons, brand: found.brand };
+}
+
+// ─── Shared helpers ──────────────────────────────────────────────────────────
+
+interface Findings {
+  reasons: Reason[];
+  brand?: string; // imitated brand, if identified
+}
+
+function add(found: Findings, code: ReasonCode, weight: number, message: string): void {
+  found.reasons.push({ code, weight, message });
+}
+
+/** Sets the imitated brand unless an earlier check already did. */
+function suspectBrand(found: Findings, brand: string | undefined): void {
+  if (found.brand === undefined) found.brand = brand;
+}
+
+interface OfficialName {
+  domain: string; // "steamcommunity.com"
+  brand: string; // "Steam"
+  label: string; // "steamcommunity"
+  skel: string; // homoglyph skeleton of label
+}
+
+// Built once per config object.
+let preparedFor: DetectorConfig | null = null;
+let prepared: OfficialName[] = [];
+
+function officialNamesFrom(config: DetectorConfig): OfficialName[] {
+  if (preparedFor === config) return prepared;
+  prepared = [];
+  for (const [brand, domains] of Object.entries(config.official)) {
+    for (const domain of domains) {
+      const label = domain.slice(0, domain.indexOf("."));
+      prepared.push({ domain, brand, label, skel: skeleton(label) });
+    }
+  }
+  preparedFor = config;
+  return prepared;
+}
+
+/** Letter-only words: "free-robux2" → ["free", "robux"]. */
+function wordsIn(text: string): string[] {
+  return text.split(/[^\p{L}]+/u).filter((word) => word !== "");
+}
+
+/**
+ * True when `domain` occurs in `host` on label boundaries, followed by "." or "-".
+ * Matches "steamcommunity.com" in "steamcommunity.com.evil.xyz";
+ * does not match "ea.com" in "idea.com.evil.xyz".
+ */
+function containsDomain(host: string, domain: string): boolean {
+  let at = host.indexOf(domain);
+  while (at !== -1) {
+    const before = at === 0 ? "." : host[at - 1];
+    const after = host[at + domain.length];
+    const startsCleanly = before === "." || before === "-";
+    const endsCleanly = after === "." || after === "-";
+    if (startsCleanly && endsCleanly) return true;
+    at = host.indexOf(domain, at + 1);
+  }
+  return false;
+}
+
+// ─── Checks ──────────────────────────────────────────────────────────────────
+
+function checkBlocklist(target: ParsedTarget, config: DetectorConfig, found: Findings): void {
+  const listed = config.blocklist.some((site) => isSameOrSubdomain(target.hostname, site.toLowerCase()));
+  if (listed) add(found, "blocklisted", POINTS.blocklisted, "Domain is on the LookTwice blocklist");
+}
+
+/** "https://discord.com@evil.test/" opens evil.test: the part before "@" is userinfo. */
+function checkTextBeforeAt(target: ParsedTarget, officialNames: OfficialName[], config: DetectorConfig, found: Findings): void {
+  const before = target.userinfo;
+  if (!before) return;
+
+  const words = wordsIn(before);
+  const named = officialNames.find((entry) => before.includes(entry.domain) || words.includes(entry.label));
+  const brandWord = config.brands.find((brand) => words.includes(brand));
+
+  if (named || brandWord) {
+    suspectBrand(found, named?.brand);
+    add(found, "userinfo-trick", POINTS.textBeforeAtNamesBrand,
+      `The text before "@" (${before}) is not the site. This link opens ${target.registrableDomain}`);
+  } else {
+    add(found, "userinfo-trick", POINTS.textBeforeAt,
+      `The address hides extra text before "@". This link opens ${target.registrableDomain}`);
+  }
+}
+
+function checkIpAddress(target: ParsedTarget, found: Findings): void {
+  if (target.isIp) add(found, "ip-address", POINTS.ipAddress, "Link points to a raw IP address instead of a domain name");
+}
+
+/** IDN hosts, and labels that mix scripts. */
+function checkLetters(target: ParsedTarget, found: Findings): void {
+  if (!hasNonAscii(target.unicodeHostname)) return;
+  add(found, "non-ascii", POINTS.nonEnglishLetters, `Uses non-English characters (real address: ${target.hostname})`);
+
+  const parts = target.unicodeHostname.split(".");
+  if (parts.some(hasMixedScripts)) {
+    add(found, "mixed-scripts", POINTS.mixedAlphabets, "Mixes alphabets in one name, a common way to fake a familiar domain");
+  }
+}
+
+interface NameMatch {
+  code: ReasonCode;
+  weight: number;
+  official: OfficialName;
+}
+
+/**
+ * Compares the registrable label ("evil" in evil.xyz) and each word in it against
+ * official names. Falls back to brand keywords ("free-robux") when nothing matches.
+ */
+function checkLookalikeName(target: ParsedTarget, officialNames: OfficialName[], config: DetectorConfig, found: Findings): void {
+  if (target.isIp) return;
+
+  const matches: NameMatch[] = [];
+  const wholeName = closestOfficialName(target.label, true, officialNames);
+  if (wholeName) matches.push(wholeName);
+  for (const word of wordsIn(target.label)) {
+    if (word === target.label) continue;
+    const wordMatch = closestOfficialName(word, false, officialNames);
+    if (wordMatch) matches.push(wordMatch);
+  }
+
+  const best = strongest(matches);
+  if (best) {
+    // A direct name match is the strongest brand signal, so it overrides earlier guesses.
+    found.brand = best.official.brand;
+    add(found, best.code, best.weight, describeMatch(best));
+    return;
+  }
+
+  const words = wordsIn(target.label.toLowerCase());
+  const brandWord = config.brands.find((brand) => words.includes(brand));
+  if (brandWord) {
+    add(found, "brand-name", POINTS.brandWord, `Uses the gaming brand "${brandWord}" in a non-official domain`);
+    return;
+  }
+  const brandInside = config.brands.find((brand) => brand.length >= 5 && target.label.includes(brand));
+  if (brandInside) add(found, "brand-name", POINTS.brandInsideWord, `Contains the gaming brand "${brandInside}"`);
+}
+
+/** Best official-name match for a label (isWholeName) or a word within it. */
+function closestOfficialName(name: string, isWholeName: boolean, officialNames: OfficialName[]): NameMatch | null {
+  const skel = skeleton(name);
+  const matches: NameMatch[] = [];
+
+  for (const official of officialNames) {
+    // Official name on a non-official domain.
+    if (name === official.label) {
+      if (official.label.length >= 4) {
+        matches.push(isWholeName
+          ? { code: "other-tld", weight: POINTS.officialNameOtherEnding, official }
+          : { code: "brand-combo", weight: POINTS.officialNamePlusWords, official });
+      }
+      continue;
+    }
+
+    // Same skeleton: "d1sc0rd", "stearncommunity".
+    if (official.label.length >= 3 && skel === official.skel) {
+      matches.push({ code: "homoglyph", weight: POINTS.looksIdentical, official });
+      continue;
+    }
+
+    if (official.label.length >= 5) {
+      // Distance 2 only for long names; shorter ones collide with real sites
+      // ("steamcharts" vs "steamgames").
+      const allowedTypos = official.label.length >= 12 ? 2 : 1;
+      const typos = editDistance(skel, official.skel);
+      if (typos > 0 && typos <= allowedTypos) {
+        matches.push({ code: "typosquat", weight: typos === 1 ? POINTS.oneLetterTypo : POINTS.twoLetterTypo, official });
+      } else if (isWholeName && official.label.length >= 6 && skel.includes(official.skel)) {
+        matches.push({ code: "brand-combo", weight: POINTS.officialNameInsideLongerName, official });
+      }
+    }
+  }
+  return strongest(matches);
+}
+
+/** Highest weight; first wins on ties. */
+function strongest(matches: NameMatch[]): NameMatch | null {
+  let best: NameMatch | null = null;
+  for (const match of matches) {
+    if (best === null || match.weight > best.weight) best = match;
+  }
+  return best;
+}
+
+function describeMatch(match: NameMatch): string {
+  const real = match.official.domain;
+  const brand = match.official.brand;
+  switch (match.code) {
+    case "homoglyph": return `Looks almost identical to ${real} but is a different site`;
+    case "typosquat": return `Misspelling of ${real}`;
+    case "other-tld": return `Uses the ${brand} name on a different ending (real site: ${real})`;
+    case "brand-combo": return `Adds words to the ${brand} name (real site: ${real})`;
+    default: return `Imitates ${real}`;
+  }
+}
+
+/**
+ *   steamcommunity.com.evil.xyz  official domain as a prefix
+ *   r0blox.evil.test             lookalike label as a prefix
+ *   roblox.fandom.com            real brand as a prefix: common on fan sites, so low weight
+ */
+function checkSubdomain(target: ParsedTarget, officialNames: OfficialName[], config: DetectorConfig, found: Findings): void {
+  if (!target.subdomain) return;
+  const sub = target.subdomain.toLowerCase();
+
+  // Search the full host so "steamcommunity.com-trade.ru" (eTLD+1: com-trade.ru) matches.
+  const host = target.unicodeHostname;
+  const domainInFront = officialNames.find((entry) =>
+    sub === entry.domain || sub.endsWith(`.${entry.domain}`) || containsDomain(host, entry.domain));
+
+  if (domainInFront) {
+    suspectBrand(found, domainInFront.brand);
+    add(found, "subdomain-impersonation", POINTS.officialDomainInFront,
+      `Starts with "${domainInFront.domain}" but the real site is ${target.registrableDomain}`);
+  } else {
+    const parts = sub.split(/[.\-_]+/).filter((part) => part !== ""); // keep digits: "r0blox"
+    const words = wordsIn(sub);
+    const lookalike = officialNames.find((entry) =>
+      entry.label.length >= 4 && parts.some((part) => part !== entry.label && skeleton(part) === entry.skel));
+    const exactName = officialNames.find((entry) => entry.label.length >= 4 && words.includes(entry.label));
+    const brandWord = exactName?.label ?? config.brands.find((brand) => words.includes(brand));
+
+    if (lookalike) {
+      suspectBrand(found, lookalike.brand);
+      add(found, "subdomain-impersonation", POINTS.lookalikeInFront,
+        `Puts a lookalike of "${lookalike.label}" in front of an unrelated site (${target.registrableDomain})`);
+    } else if (brandWord) {
+      add(found, "subdomain-brand", POINTS.brandInFront,
+        `Puts the brand "${brandWord}" in front of an unrelated site (${target.registrableDomain})`);
+    }
+  }
+
+  if (sub.split(".").length >= 4) add(found, "deep-subdomain", POINTS.manySubdomains, "Unusually long chain of subdomains");
+}
+
+function checkCheapEnding(target: ParsedTarget, config: DetectorConfig, found: Findings): void {
+  const ending = target.publicSuffix.split(".").pop() ?? "";
+  if (config.suspiciousTlds.includes(ending)) {
+    add(found, "suspicious-tld", POINTS.cheapEnding, `Ends in .${ending}, popular with throwaway scam sites`);
+  }
+}
+
+/** Lure keywords that aren't also brand names. */
+function baitWords(config: DetectorConfig): string[] {
+  return config.lureKeywords.filter((word) => !config.brands.includes(word));
+}
+
+function baitWordsInAddress(target: ParsedTarget, config: DetectorConfig): string[] {
+  const address = `${target.subdomain}.${target.label}`.toLowerCase();
+  const words = wordsIn(address);
+  // Short keywords must match whole words ("gen"); longer ones may be embedded ("freerobux").
+  return baitWords(config).filter((bait) => words.includes(bait) || (bait.length >= 4 && address.includes(bait)));
+}
+
+function checkBaitWords(target: ParsedTarget, config: DetectorConfig, found: Findings): void {
+  const inAddress = baitWordsInAddress(target, config);
+  if (inAddress.length > 0) {
+    const points = Math.min(POINTS.baitWordMax, inAddress.length * POINTS.baitWordEach);
+    add(found, "lure-keyword", points, `Bait words in the address: ${inAddress.join(", ")}`);
+  }
+
+  // Path keywords alone are weak evidence; count them only when something else was found.
+  if (found.reasons.length === 0) return;
+  const candidates = [...baitWords(config), ...config.brands];
+  const inPath = candidates.filter((word) => word.length >= 4 && target.path.includes(word) && !inAddress.includes(word));
+  if (inPath.length > 0) {
+    const points = Math.min(POINTS.pathWordMax, inPath.length * POINTS.pathWordEach);
+    add(found, "lure-path", points, `Bait words in the page path: ${inPath.slice(0, 4).join(", ")}`);
+  }
+}
+
+function checkHyphens(target: ParsedTarget, found: Findings): void {
+  const hyphens = target.label.split("-").length - 1;
+  if (hyphens >= 3) add(found, "many-hyphens", POINTS.manyHyphens, "Many hyphens in the domain name");
+}
+
+/** Brand + lure ("free-robux", "steam-gift"). */
+function checkBrandPlusBait(target: ParsedTarget, config: DetectorConfig, found: Findings): void {
+  const brandCodes: ReasonCode[] = [
+    "userinfo-trick", "homoglyph", "typosquat", "other-tld", "brand-combo",
+    "brand-name", "subdomain-impersonation", "subdomain-brand",
+  ];
+  const mentionsBrand = found.reasons.some((reason) => brandCodes.includes(reason.code));
+  if (mentionsBrand && baitWordsInAddress(target, config).length > 0) {
+    add(found, "brand-bait", POINTS.brandPlusBait, "Combines a gaming brand with bait words");
+  }
+}

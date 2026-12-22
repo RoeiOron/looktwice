@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>LookTwice</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header>
+      <h1>LookTwice</h1>
+    </header>
+
+    <section id="verdict" class="card" data-level="safe">
+      <div class="row">
+        <span id="level" class="pill">…</span>
+        <span id="score" class="score"></span>
+      </div>
+      <p id="host" class="host"></p>
+      <ul id="reasons"></ul>
+      <button id="toggle-trust" type="button" hidden></button>
+      <p id="trust-note" class="note" role="status" hidden></p>
+      <div class="confirm-row">
+        <button id="cancel-trust" type="button" hidden>Cancel</button>
+        <button id="confirm-trust" type="button" class="danger" hidden></button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Trusted sites</h2>
+      <p id="empty" class="muted">None yet. Sites you trust here are never flagged.</p>
+      <p class="muted small">Each entry covers the site and all its subdomains. The list is stored with Chrome Sync, so it follows your Chrome profile to other devices when Chrome sync is on.</p>
+      <ul id="allowlist"></ul>
+    </section>
+
+    <script src="popup.js"></script>
+  </body>
+</html>
