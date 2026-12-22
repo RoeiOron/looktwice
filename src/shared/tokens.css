@@ -1,0 +1,40 @@
+/* Design tokens shared by the popup and the warning page. */
+:root{
+  --lt-bg-0:#0B0820;         /* deepest indigo (page edges) */
+  --lt-bg-1:#171233;         /* dark page background */        /* dark panel */
+  --lt-card-hi:#2A2070;      /* dark card gradient, top */
+  --lt-card-lo:#1B1547;      /* dark card gradient, bottom / icon tile */
+  --lt-indigo-700:#3D2FB3;   /* primary on light */
+  --lt-violet-500:#7C5CFF;   /* L gradient, deep end (graphics) */
+  --lt-violet-400:#9D86FF;   /* the L / accents on dark (graphics, large text) */
+  --lt-violet-300:#C4B8FF;   /* secondary text on dark */
+  --lt-lav-100:#EDE9FF;      /* body text on dark */
+  --lt-lav-200:#CFC7F2;      /* muted text on dark */
+  --lt-paper:#F4F2FC;        /* light page background */
+  --lt-ink-900:#191335;      /* text on light */
+  --lt-ink-600:#4B4566;      /* muted text on light */
+  --lt-line-dark:rgba(157,134,255,.28);
+  --lt-line-dark-soft:rgba(157,134,255,.16);
+  --lt-line-light:#DDD6F5;
+  --lt-red-600:#C21436;      /* high risk gradient, top */
+  --lt-red-700:#A50E2A;      /* high risk gradient, bottom */
+  --lt-red-glow:rgba(194,20,54,.45);
+  --lt-amber-hi:#FFEFC0;     /* suspicious gradient, top */
+  --lt-amber-200:#FFE29A;    /* suspicious gradient, bottom */
+  --lt-amber-ink:#5C4300;    /* suspicious text */
+  --lt-amber-line:#8A6500;
+  --lt-neutral-chip:#ECE9FA;
+  --lt-neutral-ink:#2E2A4A;
+  --lt-focus-on-dark:#C4B8FF;
+  --lt-focus-on-light:#3D2FB3;
+  --lt-font:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  --lt-mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+  --lt-r-sm:10px; --lt-r-md:16px; --lt-r-lg:24px;
+  --lt-shadow-card:0 24px 60px -18px rgba(5,3,24,.65),0 4px 18px rgba(5,3,24,.35);
+}
+
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;font-family:var(--lt-font);line-height:1.5;-webkit-font-smoothing:antialiased}
+:focus-visible{outline:3px solid var(--lt-focus-on-dark);outline-offset:2px;border-radius:6px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important}}

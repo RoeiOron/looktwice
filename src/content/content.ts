@@ -11,6 +11,7 @@
 import { detect, type Verdict } from "../detector";
 import { getAllowlist, onAllowlistChange } from "../shared/allowlist";
 import { webLink } from "../shared/web-link";
+import { createBadge, type Badge } from "./badge";
 
 // ─── Scoring, with a small cache ─────────────────────────────────────────────
 
@@ -42,19 +43,6 @@ function isWarned(verdict: Verdict | null): verdict is Verdict {
 
 // ─── Badges ──────────────────────────────────────────────────────────────────
 
-interface Badge {
-  host: HTMLElement; // what's inserted into the page
-  tag: HTMLElement; // the visible label, inside a closed shadow root so page CSS can't restyle it
-}
-
-const BADGE_STYLE = [
-  "display:inline-block", "vertical-align:baseline", "white-space:nowrap",
-  "margin-inline-start:.35em", "padding:.12em .45em",
-  "border:1px solid currentColor", "border-radius:.35em",
-  "letter-spacing:normal", "text-transform:none",
-  "font:600 11px/1.4 system-ui,sans-serif",
-].join(";");
-
 const badges = new WeakMap<HTMLAnchorElement, Badge>();
 
 /** Adds, updates or removes the badge on one link. */
@@ -64,30 +52,17 @@ function label(anchor: HTMLAnchorElement): void {
   let badge = badges.get(anchor);
 
   if (!isWarned(verdict)) {
-    badge?.host.remove();
+    badge?.remove();
     badges.delete(anchor);
     return;
   }
 
   if (!badge) {
-    badge = createBadge();
+    badge = createBadge(anchor);
     badges.set(anchor, badge);
   }
-  const high = verdict.level === "high";
-  badge.tag.textContent = high ? "LookTwice: High risk" : "LookTwice: Suspicious";
-  badge.tag.style.color = high ? "#8d1b24" : "#674400";
-  badge.tag.style.background = high ? "#fff0f1" : "#fff7dc";
-  badge.host.title = `${verdict.hostname}: ${verdict.reasons[0]?.message ?? "Check this link before opening"}`;
+  badge.show(verdict);
   place(anchor, badge.host);
-}
-
-function createBadge(): Badge {
-  const host = document.createElement("span");
-  host.setAttribute("data-looktwice-badge", "");
-  const tag = document.createElement("span");
-  tag.style.cssText = BADGE_STYLE;
-  host.attachShadow({ mode: "closed" }).append(tag);
-  return { host, tag };
 }
 
 // The badge goes inside the link so it moves and wraps with it. If the link clips

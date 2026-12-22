@@ -19,6 +19,8 @@ export interface ParsedTarget {
   /** Everything left of the registrable domain, in Unicode. */
   subdomain: string;
   publicSuffix: string;
+  /** Hosted under a shared domain such as github.io or duckdns.org. */
+  onSharedHost: boolean;
   isIp: boolean;
   /** Lowercased path + query, for keyword checks. */
   path: string;
@@ -48,12 +50,14 @@ export function parseTarget(input: string): ParsedTarget | null {
 
   const path = (url.pathname + url.search).toLowerCase();
   const userinfo = userinfoOf(url);
-  const parts = parse(hostname); // tldts: public-suffix-aware split
+  // Private suffixes make each site on a shared host its own domain:
+  // "free-robux.duckdns.org" belongs to its creator, not to duckdns.org.
+  const parts = parse(hostname, { allowPrivateDomains: true });
 
   if (parts.isIp) {
     return {
       hostname, unicodeHostname: hostname, registrableDomain: hostname, label: hostname,
-      subdomain: "", publicSuffix: "", isIp: true, path, userinfo,
+      subdomain: "", publicSuffix: "", onSharedHost: false, isIp: true, path, userinfo,
     };
   }
 
@@ -65,6 +69,7 @@ export function parseTarget(input: string): ParsedTarget | null {
     label: toUnicodeHostname(parts.domainWithoutSuffix ?? registrableDomain),
     subdomain: toUnicodeHostname(parts.subdomain ?? ""),
     publicSuffix: parts.publicSuffix ?? "",
+    onSharedHost: parts.isPrivate === true,
     isIp: false,
     path,
     userinfo,

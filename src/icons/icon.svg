@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="LookTwice">
+  <title>LookTwice — LT Corner Frame</title>
+  <!-- Dark indigo tile with a violet light from the top-left; transparent outside
+       the rounded corners. Bottom-right corner is intentionally plain:
+       Chrome overlays its ! / !! label there. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2E2278"/>
+      <stop offset="1" stop-color="#141038"/>
+    </linearGradient>
+    <linearGradient id="ell" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#B7A6FF"/>
+      <stop offset="1" stop-color="#8F6FFF"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="30" fill="url(#tile)"/>
+  <rect x="5.5" y="5.5" width="117" height="117" rx="28.5" fill="none" stroke="rgba(255,255,255,.14)" stroke-width="1.5"/>
+  <!-- L: violet corner frame (upright + foot). Foot stops short of the bottom-right corner. -->
+  <path d="M21 21h18v67h37v18H21z" fill="url(#ell)"/>
+  <!-- T: white, sitting inside the L's corner. -->
+  <path d="M52 32h45v17H83v35H68V49H52z" fill="#FFFFFF"/>
+</svg>

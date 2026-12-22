@@ -51,14 +51,14 @@ function scriptOf(char: string): Script | null {
   return "other";
 }
 
-/** True when a single label mixes alphabets, e.g. Latin + Cyrillic. */
+/** True when a label mixes Latin with an alphabet that has Latin lookalikes (Cyrillic, Greek). */
 export function hasMixedScripts(label: string): boolean {
   const seen = new Set<Script>();
   for (const char of label) {
     const script = scriptOf(char);
     if (script) seen.add(script);
   }
-  return seen.size > 1;
+  return seen.has("latin") && (seen.has("cyrillic") || seen.has("greek"));
 }
 
 export function hasNonAscii(text: string): boolean {

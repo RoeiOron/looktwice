@@ -3,7 +3,7 @@
 // "warn" means medium or high (the levels that show a badge); "quiet" means safe or low.
 
 import { describe, expect, it } from "vitest";
-import { detect, parseTarget } from "../src/detector";
+import { detect, parseTarget, splitAddress } from "../src/detector";
 
 type Expect = "safe" | "quiet" | "warn" | "high";
 
@@ -132,4 +132,98 @@ describe("Unicode and mixed-script names given as strings", () => {
     ["https://日本.example/", "quiet", "non-ascii"], // non-Latin name alone is not a warning
     ["https://пример.test/", "quiet"],
   ]);
+});
+
+describe("ordinary words near official names", () => {
+  table([
+    ["https://switch.com/", "safe"], // one letter from twitch
+    ["https://discard.com/", "safe"], // discord
+    ["https://facet.com/", "safe"], // faceit
+    ["https://bottle.com/", "safe"], // battle
+    ["https://bottle.net/", "safe"],
+    ["https://battle.com/", "safe"],
+    ["https://switch.example.test/", "safe"],
+    ["https://www.nintendo.co.jp/", "safe", "official"],
+    ["https://www.playstation.net/", "safe", "official"],
+  ]);
+});
+
+describe("Battle.net is still protected", () => {
+  table([
+    ["https://batle.net/", "warn", "typosquat"],
+    ["https://batt1e.net/", "high", "homoglyph"],
+    ["https://battle-net.test/", "high", "homoglyph"],
+    ["https://battle-net-login.test/", "warn"],
+    ["https://battlenet.test/", "warn", "other-tld"],
+    ["https://battle.net.example.test/", "warn", "subdomain-impersonation"],
+  ]);
+});
+
+describe("misspellings in front of another site, and rearranged letters", () => {
+  table([
+    ["https://rolobx.example.test/", "warn", "subdomain-impersonation"],
+    ["https://roblex.example.test/", "warn", "subdomain-impersonation"],
+    ["https://rolobx.test/", "warn", "typosquat"],
+    // Known limit: the correctly spelled brand is common on community sites, so it stays quiet.
+    ["https://roblox.example.test/", "quiet", "subdomain-brand"],
+  ]);
+});
+
+describe("brands added in v0.3.3", () => {
+  table([
+    ["https://pubgmobile.com/", "safe", "official"],
+    ["https://www.nintendo.de/", "safe", "official"],
+    ["https://account.hoyoverse.com/", "safe", "official"],
+    ["https://pubg-event.test/", "warn"],
+    ["https://hoyovers3.test/", "high", "homoglyph"],
+    ["https://free-fire-garena.test/", "warn"],
+    // Real sites that sit close to a protected name.
+    ["https://www.fortinet.com/", "safe"],
+    ["https://www.arena.net/", "safe"],
+    ["https://www.gardena.com/", "safe"],
+    ["https://smart.com/", "safe"],
+    ["https://neon.com/", "safe"],
+  ]);
+});
+
+describe("shared hosting is judged by the hosted site (v0.4.0)", () => {
+  table([
+    ["https://free-robux.blogspot.com/", "warn"],
+    ["https://event-freefire.duckdns.org/", "warn"],
+    ["https://roblox.github.io/", "quiet", "subdomain-brand"], // could be a fan project
+    ["https://my-project.github.io/", "safe"],
+  ]);
+
+  it("names the hosted site, not the host", () => {
+    expect(parseTarget("https://free-robux.duckdns.org/")?.registrableDomain).toBe("free-robux.duckdns.org");
+  });
+});
+
+describe("glued brand names and item bait (v0.4.0)", () => {
+  table([
+    ["https://pubgmobile927.test/", "warn", "brand-number"],
+    ["https://eventpubg.test/", "warn", "brand-bait"],
+    ["https://freenitro.test/", "warn", "item-bait"],
+    // Not enough alone: fan sites, and "free" inside "freefire" is not bait.
+    ["https://pubgmap.test/", "quiet"],
+    ["https://freefirewiki.test/", "quiet"],
+    ["https://nitro-coffee.test/", "quiet"],
+    ["https://warena.test/", "safe"], // typos keep the first letter
+    ["https://ゲームabc.test/", "quiet"], // Japanese + Latin is normal
+  ]);
+});
+
+describe("splitAddress() separates bait from the real site", () => {
+  it.each([
+    ["https://roblox.com.rewards.example.test/", "bait:roblox.com extra:.rewards. site:example.test"],
+    ["https://login.steamcommunity.com.example.test/x", "extra:login. bait:steamcommunity.com extra:. site:example.test"],
+    ["https://r0blox.example.test/", "bait:r0blox extra:. site:example.test"],
+    ["https://discord.com@example.test/", "bait:discord.com@ site:example.test"],
+    ["https://d1sc0rd.test/", "site:d1sc0rd.test"],
+    ["https://www.example.test/", "extra:www. site:example.test"],
+    ["http://185.244.25.10/steam", "site:185.244.25.10"],
+    ["not a url", ""],
+  ])("%s", (input, expected) => {
+    expect(splitAddress(input).map((part) => `${part.kind}:${part.text}`).join(" ")).toBe(expected);
+  });
 });

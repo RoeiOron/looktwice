@@ -49,6 +49,8 @@ export type ReasonCode =
   | "deep-subdomain"
   | "many-hyphens"
   | "brand-bait" // brand + lure keyword
+  | "item-bait" // in-game item + lure keyword
+  | "brand-number" // brand followed by a number
   | "userinfo-trick"; // "brand.com@other.site"
 
 export interface Verdict {
@@ -68,6 +70,9 @@ export interface DetectorConfig {
   brands: string[];
   lureKeywords: string[];
   suspiciousTlds: string[];
+  distinctiveBrands: string[]; // made-up names, so finding one inside another word is no accident
+  gameItems: string[]; // in-game items and currencies scams promise
+  ordinaryWords: string[]; // real words that sit one typo away from an official name
 }
 
 export interface DetectOptions {
@@ -81,6 +86,9 @@ export const defaultConfig: DetectorConfig = {
   brands: heuristicsData.brands,
   lureKeywords: heuristicsData.lureKeywords,
   suspiciousTlds: heuristicsData.suspiciousTlds,
+  distinctiveBrands: heuristicsData.distinctiveBrands,
+  gameItems: heuristicsData.gameItems,
+  ordinaryWords: heuristicsData.ordinaryWords,
 };
 
 // ─── Points and levels ───────────────────────────────────────────────────────
@@ -95,14 +103,15 @@ const POINTS = {
   mixedAlphabets: 30,
   looksIdentical: 70, // d1sc0rd, stearncommunity ("rn" looks like "m")
   oneLetterTypo: 60, // roblex
-  twoLetterTypo: 50, // only for long names
+  twoLetterTypo: 50, // long names, or the same letters rearranged: rolobx
   officialNameOtherEnding: 55, // steamcommunity.ru
   officialNamePlusWords: 50, // discord-nitro
   officialNameInsideLongerName: 35, // robloxden: often a fan site, so kept low
   brandWord: 40, // free-robux
   brandInsideWord: 15, // steamdb
+  distinctiveBrandInside: 35, // pubgmap: often a fan site, so not enough alone
   officialDomainInFront: 65, // steamcommunity.com.evil.xyz
-  lookalikeInFront: 55, // r0blox.evil.test
+  lookalikeInFront: 55, // r0blox.evil.test, rolobx.evil.test
   brandInFront: 30, // roblox.fandom.com: fan sites do this too
   manySubdomains: 10,
   cheapEnding: 15,
@@ -112,6 +121,8 @@ const POINTS = {
   pathWordMax: 15,
   manyHyphens: 10,
   brandPlusBait: 10,
+  itemPlusBait: 20, // freenitro
+  brandPlusNumber: 10, // pubgmobile927
 };
 
 export const THRESHOLDS = { low: 15, medium: 40, high: 70 } as const;
@@ -172,6 +183,8 @@ export function detect(input: string, options: DetectOptions = {}): Verdict {
   checkBaitWords(target, config, found);
   checkHyphens(target, found);
   checkBrandPlusBait(target, config, found);
+  checkItemPlusBait(target, config, found);
+  checkBrandPlusNumber(target, config, found);
 
   let score = 0;
   for (const reason of found.reasons) score += reason.weight;
@@ -197,10 +210,11 @@ function suspectBrand(found: Findings, brand: string | undefined): void {
   if (found.brand === undefined) found.brand = brand;
 }
 
-interface OfficialName {
+export interface OfficialName {
   domain: string; // "steamcommunity.com"
   brand: string; // "Steam"
-  label: string; // "steamcommunity"
+  label: string; // "steamcommunity"; "battlenet" for battle.net
+  spansSuffix: boolean; // label includes the suffix, because the name alone is an ordinary word
   skel: string; // homoglyph skeleton of label
 }
 
@@ -208,13 +222,15 @@ interface OfficialName {
 let preparedFor: DetectorConfig | null = null;
 let prepared: OfficialName[] = [];
 
-function officialNamesFrom(config: DetectorConfig): OfficialName[] {
+export function officialNamesFrom(config: DetectorConfig): OfficialName[] {
   if (preparedFor === config) return prepared;
   prepared = [];
   for (const [brand, domains] of Object.entries(config.official)) {
     for (const domain of domains) {
-      const label = domain.slice(0, domain.indexOf("."));
-      prepared.push({ domain, brand, label, skel: skeleton(label) });
+      const name = domain.slice(0, domain.indexOf("."));
+      const spansSuffix = config.ordinaryWords.includes(name);
+      const label = spansSuffix ? domain.replaceAll(".", "") : name;
+      prepared.push({ domain, brand, label, spansSuffix, skel: skeleton(label) });
     }
   }
   preparedFor = config;
@@ -299,15 +315,28 @@ function checkLookalikeName(target: ParsedTarget, officialNames: OfficialName[],
   if (target.isIp) return;
 
   const matches: NameMatch[] = [];
-  const wholeName = closestOfficialName(target.label, true, officialNames);
+  const wholeName = closestOfficialName(target.label, true, officialNames, config);
   if (wholeName) matches.push(wholeName);
+  // "batle.net" only resembles "battle.net" when the suffix is part of the comparison.
+  if (!config.ordinaryWords.includes(target.label)) {
+    const withSuffix = target.registrableDomain.replaceAll(".", "");
+    const spanning = officialNames.filter((entry) => entry.spansSuffix);
+    const suffixMatch = closestOfficialName(withSuffix, false, spanning, config);
+    if (suffixMatch) matches.push(suffixMatch);
+  }
   for (const word of wordsIn(target.label)) {
     if (word === target.label) continue;
-    const wordMatch = closestOfficialName(word, false, officialNames);
+    const wordMatch = closestOfficialName(word, false, officialNames, config);
     if (wordMatch) matches.push(wordMatch);
   }
 
   const best = strongest(matches);
+  if (best?.code === "other-tld" && target.onSharedHost) {
+    // "roblox.github.io" is as likely a fan project as "roblox.fandom.com".
+    suspectBrand(found, best.official.brand);
+    add(found, "subdomain-brand", POINTS.brandInFront, `Puts the brand "${target.label}" on shared hosting (${target.publicSuffix})`);
+    return;
+  }
   if (best) {
     // A direct name match is the strongest brand signal, so it overrides earlier guesses.
     found.brand = best.official.brand;
@@ -321,12 +350,19 @@ function checkLookalikeName(target: ParsedTarget, officialNames: OfficialName[],
     add(found, "brand-name", POINTS.brandWord, `Uses the gaming brand "${brandWord}" in a non-official domain`);
     return;
   }
+  const distinctive = distinctiveBrandIn(target.label, config);
+  if (distinctive) {
+    add(found, "brand-name", POINTS.distinctiveBrandInside, `Contains the gaming brand "${distinctive}"`);
+    return;
+  }
   const brandInside = config.brands.find((brand) => brand.length >= 5 && target.label.includes(brand));
   if (brandInside) add(found, "brand-name", POINTS.brandInsideWord, `Contains the gaming brand "${brandInside}"`);
 }
 
 /** Best official-name match for a label (isWholeName) or a word within it. */
-function closestOfficialName(name: string, isWholeName: boolean, officialNames: OfficialName[]): NameMatch | null {
+function closestOfficialName(
+  name: string, isWholeName: boolean, officialNames: OfficialName[], config: DetectorConfig,
+): NameMatch | null {
   const skel = skeleton(name);
   const matches: NameMatch[] = [];
 
@@ -342,24 +378,43 @@ function closestOfficialName(name: string, isWholeName: boolean, officialNames: 
     }
 
     // Same skeleton: "d1sc0rd", "stearncommunity".
-    if (official.label.length >= 3 && skel === official.skel) {
+    if (official.label.length >= 4 && skel === official.skel) {
       matches.push({ code: "homoglyph", weight: POINTS.looksIdentical, official });
       continue;
     }
 
-    if (official.label.length >= 5) {
-      // Distance 2 only for long names; shorter ones collide with real sites
-      // ("steamcharts" vs "steamgames").
-      const allowedTypos = official.label.length >= 12 ? 2 : 1;
-      const typos = editDistance(skel, official.skel);
-      if (typos > 0 && typos <= allowedTypos) {
-        matches.push({ code: "typosquat", weight: typos === 1 ? POINTS.oneLetterTypo : POINTS.twoLetterTypo, official });
-      } else if (isWholeName && official.label.length >= 6 && skel.includes(official.skel)) {
-        matches.push({ code: "brand-combo", weight: POINTS.officialNameInsideLongerName, official });
-      }
+    const typo = typoWeight(name, official, config);
+    if (typo > 0) {
+      matches.push({ code: "typosquat", weight: typo, official });
+    } else if (isWholeName && official.label.length >= 6 && skel.includes(official.skel)) {
+      matches.push({ code: "brand-combo", weight: POINTS.officialNameInsideLongerName, official });
     }
   }
   return strongest(matches);
+}
+
+/** Points for `name` being a misspelling of an official name, or 0 if it isn't one. */
+export function typoWeight(name: string, official: OfficialName, config: DetectorConfig): number {
+  if (official.label.length < 6 || config.ordinaryWords.includes(name)) return 0;
+
+  if (Math.abs(name.length - official.label.length) > 3) return 0; // too different to be a typo
+
+  const skel = skeleton(name);
+  // Typosquats keep the first letter; without this, "arena" is a typo of "garena".
+  if (skel[0] !== official.skel[0]) return 0;
+  const typos = editDistance(skel, official.skel);
+  if (typos === 1) return POINTS.oneLetterTypo;
+  // Distance 2 only for long names; shorter ones collide with real sites
+  // ("steamcharts" vs "steamgames").
+  if (typos === 2 && official.label.length >= 12) return POINTS.twoLetterTypo;
+  if (official.label.length >= 6 && isRearranged(skel, official.skel)) return POINTS.twoLetterTypo;
+  return 0;
+}
+
+/** Same letters in another order: "rolobx" vs "roblox". */
+function isRearranged(a: string, b: string): boolean {
+  if (a === b || a.length !== b.length) return false;
+  return [...a].sort().join("") === [...b].sort().join("");
 }
 
 /** Highest weight; first wins on ties. */
@@ -385,7 +440,7 @@ function describeMatch(match: NameMatch): string {
 
 /**
  *   steamcommunity.com.evil.xyz  official domain as a prefix
- *   r0blox.evil.test             lookalike label as a prefix
+ *   r0blox.evil.test             lookalike or misspelled label as a prefix
  *   roblox.fandom.com            real brand as a prefix: common on fan sites, so low weight
  */
 function checkSubdomain(target: ParsedTarget, officialNames: OfficialName[], config: DetectorConfig, found: Findings): void {
@@ -405,9 +460,11 @@ function checkSubdomain(target: ParsedTarget, officialNames: OfficialName[], con
     const parts = sub.split(/[.\-_]+/).filter((part) => part !== ""); // keep digits: "r0blox"
     const words = wordsIn(sub);
     const lookalike = officialNames.find((entry) =>
-      entry.label.length >= 4 && parts.some((part) => part !== entry.label && skeleton(part) === entry.skel));
+      entry.label.length >= 4 && parts.some((part) =>
+        part !== entry.label && (skeleton(part) === entry.skel || typoWeight(part, entry, config) > 0)));
     const exactName = officialNames.find((entry) => entry.label.length >= 4 && words.includes(entry.label));
-    const brandWord = exactName?.label ?? config.brands.find((brand) => words.includes(brand));
+    const brandWord = exactName?.label ?? config.brands.find((brand) => words.includes(brand))
+      ?? distinctiveBrandIn(sub, config);
 
     if (lookalike) {
       suspectBrand(found, lookalike.brand);
@@ -429,23 +486,36 @@ function checkCheapEnding(target: ParsedTarget, config: DetectorConfig, found: F
   }
 }
 
+function distinctiveBrandIn(text: string, config: DetectorConfig): string | undefined {
+  return config.distinctiveBrands.find((brand) => text.includes(brand));
+}
+
 /** Lure keywords that aren't also brand names. */
 function baitWords(config: DetectorConfig): string[] {
   return config.lureKeywords.filter((word) => !config.brands.includes(word));
 }
 
 function baitWordsInAddress(target: ParsedTarget, config: DetectorConfig): string[] {
-  const address = `${target.subdomain}.${target.label}`.toLowerCase();
+  // Remove brand names first, so "freefire" doesn't count as the bait word "free".
+  let address = `${target.subdomain}.${target.label}`.toLowerCase();
+  for (const brand of config.distinctiveBrands) {
+    if (!config.lureKeywords.includes(brand)) address = address.replaceAll(brand, " ");
+  }
   const words = wordsIn(address);
   // Short keywords must match whole words ("gen"); longer ones may be embedded ("freerobux").
   return baitWords(config).filter((bait) => words.includes(bait) || (bait.length >= 4 && address.includes(bait)));
+}
+
+/** Drops words already covered by a longer one: "reward, rewards" → "rewards". */
+function longestOnly(words: string[]): string[] {
+  return words.filter((word) => !words.some((other) => other !== word && other.includes(word)));
 }
 
 function checkBaitWords(target: ParsedTarget, config: DetectorConfig, found: Findings): void {
   const inAddress = baitWordsInAddress(target, config);
   if (inAddress.length > 0) {
     const points = Math.min(POINTS.baitWordMax, inAddress.length * POINTS.baitWordEach);
-    add(found, "lure-keyword", points, `Bait words in the address: ${inAddress.join(", ")}`);
+    add(found, "lure-keyword", points, `Bait words in the address: ${longestOnly(inAddress).join(", ")}`);
   }
 
   // Path keywords alone are weak evidence; count them only when something else was found.
@@ -463,14 +533,34 @@ function checkHyphens(target: ParsedTarget, found: Findings): void {
   if (hyphens >= 3) add(found, "many-hyphens", POINTS.manyHyphens, "Many hyphens in the domain name");
 }
 
-/** Brand + lure ("free-robux", "steam-gift"). */
-function checkBrandPlusBait(target: ParsedTarget, config: DetectorConfig, found: Findings): void {
+function mentionsBrand(found: Findings): boolean {
   const brandCodes: ReasonCode[] = [
     "userinfo-trick", "homoglyph", "typosquat", "other-tld", "brand-combo",
     "brand-name", "subdomain-impersonation", "subdomain-brand",
   ];
-  const mentionsBrand = found.reasons.some((reason) => brandCodes.includes(reason.code));
-  if (mentionsBrand && baitWordsInAddress(target, config).length > 0) {
+  return found.reasons.some((reason) => brandCodes.includes(reason.code));
+}
+
+/** Brand + lure ("free-robux", "steam-gift"). */
+function checkBrandPlusBait(target: ParsedTarget, config: DetectorConfig, found: Findings): void {
+  if (mentionsBrand(found) && baitWordsInAddress(target, config).length > 0) {
     add(found, "brand-bait", POINTS.brandPlusBait, "Combines a gaming brand with bait words");
+  }
+}
+
+/** In-game item + another lure, without a brand name ("freenitro", "gift-nitro"). */
+function checkItemPlusBait(target: ParsedTarget, config: DetectorConfig, found: Findings): void {
+  if (mentionsBrand(found)) return;
+  const bait = baitWordsInAddress(target, config);
+  const item = config.gameItems.find((word) => bait.includes(word));
+  const other = bait.find((word) => !config.gameItems.includes(word));
+  if (item && other) add(found, "item-bait", POINTS.itemPlusBait, `Offers "${item}" together with "${other}"`);
+}
+
+/** Throwaway sites are often numbered: "pubgmobile927.net", "freefire55373.example". */
+function checkBrandPlusNumber(target: ParsedTarget, config: DetectorConfig, found: Findings): void {
+  const address = `${target.subdomain}.${target.label}`;
+  if (distinctiveBrandIn(address, config) && /\d{2,}/.test(address)) {
+    add(found, "brand-number", POINTS.brandPlusNumber, "Puts a number next to a gaming brand, common for throwaway sites");
   }
 }

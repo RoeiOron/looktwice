@@ -8,7 +8,7 @@
  * It never trusts the page: every request is re-checked here before anything opens.
  */
 
-import { detect, type RiskLevel } from "../detector";
+import { detect, splitAddress, type RiskLevel } from "../detector";
 import { getAllowlist, onAllowlistChange } from "../shared/allowlist";
 import { webLink } from "../shared/web-link";
 import { warningKey, WARNING_MAX_AGE, type WarningState } from "../shared/warning-state";
@@ -127,6 +127,7 @@ async function handleWarningAction(sender: chrome.runtime.MessageSender, action:
         registrableDomain: verdict.registrableDomain,
         brand: verdict.brand,
         reasons: verdict.reasons,
+        address: splitAddress(destination.href),
       };
     }
 

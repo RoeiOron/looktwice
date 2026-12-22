@@ -1,20 +1,26 @@
+<img src="src/icons/icon-128.png" width="72" alt="">
+
 # LookTwice
 
 A Chrome extension (Manifest V3, TypeScript, no backend) that warns gamers before they open a lookalike phishing link to Steam, Roblox, Discord, Epic, Battle.net and other gaming sites.
 
-| Subdomain trick | Homoglyph (Cyrillic "о") | Official site |
-|---|---|---|
-| ![](docs/popup-high.png) | ![](docs/popup-homoglyph.png) | ![](docs/popup-safe.png) |
+![Warning page: the link opens example.test, not Roblox](docs/looktwice-warning.png)
+
+- **Explains itself.** Every verdict is a 0–100 score with plain-language reasons.
+- **Local.** No backend, no telemetry; addresses are checked inside the browser.
+- **Measured.** Catches 62% of 994 unseen gaming phishing addresses and marks 0.03% of 270,000 popular sites ([details and limits](#measured-results)).
 
 ## What it does
 
-LookTwice adds a small text badge ("LookTwice: Suspicious" or "LookTwice: High risk") to medium- and high-risk links on HTTP(S) pages. The badge sits inside the link, or right after it when the link would cut it off. Hover the badge for the top reason; the popup lists all reasons.
+LookTwice adds a small badge ("Suspicious" or "High risk") to medium- and high-risk links on HTTP(S) pages. The badge sits inside the link, or right after it when the link would cut it off. Hovering the badge, or focusing the link with the keyboard, opens a card with the real site and the main reason; the popup lists all reasons.
 
-A normal click, Enter key or middle/new-tab click on a **high-risk** link opens a LookTwice warning before the destination loads. The warning leads with the site the link really opens and the main reason. **Go back** is focused and primary. **Continue anyway** opens that link once; it does not add the site to the trusted list, and it stops working once the warning expires (10 minutes). Safe, low and medium links navigate normally.
+A normal click, Enter key or middle/new-tab click on a **high-risk** link opens a LookTwice warning before the destination loads. The warning leads with the site the link really opens and the main reason, and splits the address into bait, extra words and the real site. **Go back** is focused and primary. **Continue anyway** opens that link once; it does not add the site to the trusted list, and it stops working once the warning expires (10 minutes). Safe, low and medium links navigate normally.
 
-![LookTwice warning for a synthetic link](docs/looktwice-warning.png)
+![Badge and card on a high-risk link](docs/looktwice-link-badges.png)
 
-![Badges on synthetic links](docs/looktwice-link-badges.png)
+| Subdomain trick | Homoglyph (Cyrillic "о") | Official site |
+|---|---|---|
+| ![](docs/popup-high.png) | ![](docs/popup-homoglyph.png) | ![](docs/popup-safe.png) |
 
 ### Coverage, verified
 
@@ -40,20 +46,42 @@ This is **not a browser-wide blocker**, and a missing badge does not mean a site
 - A pending warning is bound to one tab, keeps the destination out of the warning page URL, expires after 10 minutes, and is deleted when the tab navigates away or closes.
 - The smoke test confirms no page request reaches a high-risk destination before Continue, and that Go back makes none. It watches page requests; DNS lookups or speculative connections that Chrome makes on its own are not covered by the automated test.
 
+### Measured results
+
+Detection rules of v0.4.0, unchanged since. Measured 22 December 2026.
+
+Rules were tuned on a development set, then frozen and run once on a held-out test set that shares no registrable domain with the development data.
+
+| Held-out test | v0.3.2 | v0.4.0 |
+|---|---|---|
+| 994 gaming phishing addresses that get a badge or warning | 51.2% | **62.0%** |
+| 269,818 popular sites ([Tranco](https://tranco-list.eu) 79Z6X) that get one | 0.030% | 0.033% |
+| 60 community sites that get one | 1 | 2 |
+
+Limits of these figures:
+
+- Phishing labels come from public lists and keyword matching, not manual review, so some entries may not be gaming scams.
+- Addresses were scored by hostname. Popular sites that get a badge are not all false alarms; a few are real lookalikes.
+- Shared-host sites (duckdns.org, blogspot.com) appear in the development set only, so that rule has no held-out result. On the development set (4,286 addresses), detection rose from 32.0% to 73.2%.
+
+Phishing sources: Phishing.Database, phishdestroy/destroylist, nikolaischunk/discord-phishing-links, CS2Websites blocklist and DigitalSide Threat-Intel (MIT); Dogino/Discord-Phishing-URLs (Unlicense).
+
 ### Known gaps
 
+- Only imitations of the brands in `official-domains.json` are recognised. A scam with an unrelated name scores 0, and the blocklist ships empty, so "No warning signs" does not mean safe.
+- A correctly spelled brand in front of another site (`roblox.example.test`) scores low and gets no badge, because community sites such as `roblox.fandom.com` look the same.
+- Names one typo from a brand can be legitimate. `ordinaryWords` in `heuristics.json` exempts words such as "switch" and "discard"; other collisions are possible, and brand names on other endings (`xbox.org`) are flagged whoever owns them.
 - The navigation paths marked "not covered" above. Covering them needs `webNavigation` or `webRequest` and is left for a later version.
 - Phishing pages on legitimate hosts (a "free robux" page on a free site builder) are judged by their hostname only.
 - An official domain written in a path (`example.test/steamcommunity.com/login`) isn't flagged, to avoid false positives on redirect and search URLs.
-- Badges use fixed light colors and 11px text; on some dark sites they stand out more than they blend in.
 
 ## Demo
 
-To try the extension by hand, open the [demo links](docs/demo.md) with it installed. For the offline test and previews:
+With the extension loaded, open [docs/demo.md](docs/demo.md) on GitHub for clickable sample links. For local checks:
 
 1. `npm run build`, then load `dist/` in a separate Chrome for Testing profile.
 2. Run `python3 scripts/test-warning.py`. It serves a local fixture page with reserved `.test` names and fulfils every request locally, so nothing is fetched from the internet.
-3. Or set `LOOKTWICE_SCREENSHOTS=docs` to save the badge, warning and narrow-screen screenshots it walks through.
+3. Or set `LOOKTWICE_SCREENSHOTS=docs` to save the badge and warning screenshots it walks through.
 4. In the popup, preview any address without visiting it: `chrome-extension://<id>/popup.html?url=https://discord.com@example.test/`.
 
 ## What it catches
@@ -102,6 +130,7 @@ src/
     normalize.ts   URL -> hostname / registrable domain / subdomain (via tldts)
     homoglyph.ts   visual "skeleton" + mixed-script check
     levenshtein.ts edit distance with transpositions
+    address.ts     splits an address into bait, extra words and the real site
     punycode.ts    xn-- decoding
   data/            easy-to-edit JSON
     official-domains.json   brand -> official domains (subdomains included automatically)
@@ -111,9 +140,10 @@ src/
   background/      service worker: toolbar badge and warning routing
   content/         link scan, inline badges, high-risk click handling
   warning/         full-page extension warning
-  shared/          trusted-sites storage, URL and warning-state helpers
-tests/             Vitest: detector.test.ts (original 48) + regression.test.ts (62 labeled cases)
-scripts/           build (esbuild) and popup screenshots (Playwright)
+  shared/          trusted-sites storage, design tokens, URL and warning-state helpers
+  icons/           extension icon (SVG source and PNGs)
+tests/             Vitest: detector.test.ts and regression.test.ts (labeled cases)
+scripts/           build, evaluation, browser test and screenshots
 ```
 
 ## Develop
@@ -124,6 +154,7 @@ npm test           # Vitest
 npm run typecheck
 npm run build      # -> dist/
 npm run watch      # rebuild on change
+npm run evaluate -- domains.txt   # score a list of addresses, report the warning rate
 ```
 
 Load it: `chrome://extensions` → Developer mode → **Load unpacked** → pick `dist/`.
@@ -147,15 +178,11 @@ python scripts/test-warning.py
 - Confirmed phishing domain: add it to `domains` in `src/data/blocklist.json`.
 - Legit fan sites that contain a brand name (e.g. `robloxden.com`) score `low` and aren't warned about; users can also trust a site from the popup.
 
-## Roadmap
+## Next
 
-- [x] Step 1: skeleton, detector + tests, basic popup, toolbar badge
-- [x] Step 2: content script, badges on risky links and hover tooltip
-- [x] Step 3: full-page confirmation for high-risk link clicks
-- [x] v0.3: detector regression set and fixes, clearer warning page, unclipped badges, two-step trust
-- [ ] Explore wider navigation coverage before claiming browser-wide protection
-- [ ] Page-content check for "free robux / skins" pages hosted on legit platforms (e.g. Google Sites)
-- [ ] Icons, store listing
+- Warn on every page load, to cover redirects, the address bar and links opened from the Discord and Steam apps
+- Check page content for "free robux" pages on legitimate hosts
+- Chrome Web Store listing
 
 ## License
 

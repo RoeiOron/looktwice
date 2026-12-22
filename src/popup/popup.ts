@@ -7,15 +7,27 @@
 
 import { detect, type RiskLevel, type Verdict } from "../detector";
 import { addToAllowlist, getAllowlist, removeFromAllowlist } from "../shared/allowlist";
+import { renderHostname } from "../shared/hostname";
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
-const LEVEL_LABEL: Record<RiskLevel, string> = {
-  safe: "Looks safe",
-  low: "Probably fine",
-  medium: "Suspicious",
-  high: "Likely phishing",
-};
+interface Status {
+  label: string;
+  state: "official" | "none" | "suspicious" | "phishing"; // selects the popup's style
+}
+
+function statusOf(verdict: Verdict): Status {
+  const code = verdict.reasons[0]?.code;
+  if (code === "official") return { label: "Official site", state: "official" };
+  if (code === "allowlisted") return { label: "Trusted by you", state: "none" };
+  const byLevel: Record<RiskLevel, Status> = {
+    safe: { label: "No warning signs", state: "none" },
+    low: { label: "Minor signs", state: "none" },
+    medium: { label: "Suspicious", state: "suspicious" },
+    high: { label: "Likely phishing", state: "phishing" },
+  };
+  return byLevel[verdict.level];
+}
 
 let currentUrl = "";
 
@@ -32,10 +44,17 @@ async function render(): Promise<void> {
 }
 
 function renderVerdict(verdict: Verdict, allowlist: string[]): void {
-  byId("verdict").dataset.level = verdict.level;
-  byId("level").textContent = LEVEL_LABEL[verdict.level];
-  byId("score").textContent = verdict.hostname ? `risk ${verdict.score}/100` : "";
-  byId("host").textContent = verdict.displayHostname || "This page isn't a website";
+  const status = statusOf(verdict);
+  byId("popup").dataset.state = status.state;
+  byId("level").textContent = status.label;
+
+  byId("risk").hidden = byId("meter").hidden = verdict.score === 0;
+  byId("score").textContent = String(verdict.score);
+  byId("meter-fill").style.width = `${verdict.score}%`;
+
+  renderHostname(byId("host"), verdict.displayHostname || "This page isn't a website");
+  // An empty result means "not an imitation we recognise", not "safe".
+  byId("no-reasons").hidden = verdict.reasons.length > 0;
   byId("reasons").replaceChildren(...verdict.reasons.map((reason) => element("li", reason.message)));
   renderTrustControls(verdict, allowlist);
 }

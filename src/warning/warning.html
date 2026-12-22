@@ -4,35 +4,41 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="dark light">
   <title>LookTwice • Link warning</title>
+  <link rel="icon" href="icons/icon-32.png">
+  <link rel="stylesheet" href="tokens.css">
   <link rel="stylesheet" href="warning.css">
 </head>
 <body>
-  <main aria-labelledby="heading">
-    <header><span class="mark" aria-hidden="true">!</span><span>LOOKTWICE <span class="divider">/</span> LINK CHECK</span></header>
-    <section>
-      <p class="severity" id="severity" hidden>High risk</p>
-      <h1 id="heading">Checking this link…</h1>
-      <p class="lead" id="lead" aria-live="polite"></p>
-      <div class="destination" id="destination" hidden>
-        <span class="label">This link opens</span>
-        <bdi id="site" dir="ltr"></bdi>
-        <span class="label">Full address</span>
-        <bdi id="hostname" dir="ltr"></bdi>
-        <bdi id="display" dir="ltr" hidden></bdi>
-      </div>
-      <details id="more" hidden>
-        <summary>Other warning signs</summary>
-        <ul id="reasons"></ul>
-      </details>
-      <p class="advice" id="advice" hidden>Open the game or its official site directly instead. Don't enter a password, payment details, or a recovery code at this destination.</p>
-      <div class="actions">
-        <button id="back" type="button">Go back</button>
-        <button id="continue" type="button" hidden>Continue anyway</button>
-      </div>
-      <p class="once" id="once" hidden>Continuing opens this link one time. It doesn't add the site to your trusted list.</p>
-    </section>
-    <footer>The check runs in your browser and sends nothing anywhere. A warning is a risk signal, not proof of phishing.</footer>
+  <main class="lt-warning" aria-labelledby="heading">
+    <div class="ltw-inner">
+      <header class="ltw-brand">
+        <img src="icons/icon.svg" width="36" height="36" alt="">
+        <span class="ltw-wordmark">LookTwice</span><span class="ltw-brand-sep"></span><span class="ltw-brand-sub">Link check</span>
+      </header>
+      <section class="ltw-card" id="card">
+        <p class="ltw-level" id="severity" hidden>High risk</p>
+        <h1 id="heading">Checking this link…</h1>
+        <p class="ltw-reason" id="lead" aria-live="polite"></p>
+        <div class="ltw-address" id="destination" hidden>
+          <div class="ltw-addr-label" id="address-label">Where this link really goes</div>
+          <div class="ltw-segments" id="address" dir="ltr"></div>
+          <p class="ltw-full">Full address: <bdi id="hostname" dir="ltr"></bdi><bdi id="display" dir="ltr" hidden></bdi></p>
+        </div>
+        <details class="ltw-more" id="more" hidden>
+          <summary>Other warning signs</summary>
+          <ul id="reasons"></ul>
+        </details>
+        <p class="ltw-advice" id="advice" hidden>Open the game or its official site directly instead. Don't enter a password, payment details, or a recovery code at this destination.</p>
+        <div class="ltw-actions">
+          <button class="ltw-btn ltw-btn--back" id="back" type="button">Go back</button>
+          <button class="ltw-btn ltw-btn--continue" id="continue" type="button" hidden>Continue anyway</button>
+        </div>
+        <p class="ltw-once" id="once" hidden>Continuing opens this link one time. It doesn't add the site to your trusted list.</p>
+      </section>
+      <footer class="ltw-foot">The check runs in your browser and sends nothing anywhere. A warning is a risk signal, not proof of phishing.</footer>
+    </div>
   </main>
   <script src="warning.js"></script>
 </body>

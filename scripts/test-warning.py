@@ -54,7 +54,7 @@ with TemporaryDirectory() as profile, sync_playwright() as p:
 
     ctx.route(lambda url: url.startswith(('http://', 'https://')), offline)
     page.goto(ORIGIN)
-    expect(page.locator(badge('high'))).to_have_attribute('title', 'roblox.com.rewards.example.test: Starts with "roblox.com" but the real site is example.test')
+    expect(page.locator(badge('high'))).to_have_attribute('aria-label', 'LookTwice: High risk. This link opens example.test. Starts with "roblox.com" but the real site is example.test')
     expect(page.locator(badge('medium'))).to_have_count(1)
     expect(page.locator(badge('safe'))).to_have_count(0)
     expect(page.locator(badge('skip'))).to_have_count(0)
@@ -73,18 +73,21 @@ with TemporaryDirectory() as profile, sync_playwright() as p:
     shotdir = os.environ.get('LOOKTWICE_SCREENSHOTS')
     if shotdir:
         Path(shotdir).mkdir(parents=True, exist_ok=True)
-        page.screenshot(path=str(Path(shotdir) / 'looktwice-link-badges.png'))
+        page.locator(badge('high')).hover()
+        page.wait_for_timeout(400)
+        page.screenshot(path=str(Path(shotdir) / 'looktwice-link-badges.png'), clip={'x': 0, 'y': 0, 'width': 800, 'height': 500})
 
     page.locator('#high').click()
     expect(page.get_by_role('heading', name=WARNING_HEADING)).to_be_visible()
     expect(page.locator('#hostname')).to_have_text('roblox.com.rewards.example.test')
+    expect(page.locator('.ltw-seg--bait .ltw-seg-text')).to_have_text('roblox.com')
+    expect(page.locator('.ltw-seg--real .ltw-seg-text')).to_have_text('example.test')
     assert page.url.startswith(f'chrome-extension://{ext}/warning.html#') and HIGH not in page.url and HIGH not in hits
     warning = page.url
     if shotdir:
-        page.screenshot(path=str(Path(shotdir) / 'looktwice-warning.png'))
-        page.set_viewport_size({'width': 375, 'height': 800})
-        page.screenshot(path=str(Path(shotdir) / 'looktwice-warning-narrow.png'), full_page=True)
-        page.set_viewport_size({'width': 1000, 'height': 760})
+        page.emulate_media(color_scheme='dark')
+        page.screenshot(path=str(Path(shotdir) / 'looktwice-warning.png'), full_page=True)
+        page.emulate_media(color_scheme='light')
     copied = ctx.new_page()
     copied.goto(warning)
     expect(copied.get_by_role('heading', name='This warning is no longer available')).to_be_visible()
