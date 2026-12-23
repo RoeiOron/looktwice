@@ -48,7 +48,7 @@ This is **not a browser-wide blocker**, and a missing badge does not mean a site
 
 ### Measured results
 
-Detection rules of v0.4.0, unchanged since. Measured 22 December 2026.
+Detection rules of v0.4.0. Measured 22 December 2026.
 
 Rules were tuned on a development set, then frozen and run once on a held-out test set that shares no registrable domain with the development data.
 
@@ -57,6 +57,8 @@ Rules were tuned on a development set, then frozen and run once on a held-out te
 | 994 gaming phishing addresses that get a badge or warning | 51.2% | **62.0%** |
 | 269,818 popular sites ([Tranco](https://tranco-list.eu) 79Z6X) that get one | 0.030% | 0.033% |
 | 60 community sites that get one | 1 | 2 |
+
+v0.5.1 fixed misspelled short brand names and badges on official shops. Rerun on the same lists, it catches 617 of the 994 and marks 91 popular sites (0.034%). That rerun is a regression check, not a new held-out result.
 
 Limits of these figures:
 
@@ -70,6 +72,7 @@ Phishing sources: Phishing.Database, phishdestroy/destroylist, nikolaischunk/dis
 
 - Only imitations of the brands in `official-domains.json` are recognised. A scam with an unrelated name scores 0, and the blocklist ships empty, so "No warning signs" does not mean safe.
 - A correctly spelled brand in front of another site (`roblox.example.test`) scores low and gets no badge, because community sites such as `roblox.fandom.com` look the same.
+- Misspellings of very short names are mostly missed. For "Steam" and "Dota 2" only swapped letters and lookalike characters count, because "stream" and "team" are also one letter away. Typos of "EA", "GOG" and "Xbox" are not checked: they collide with sites such as `go.com` and `box.com`.
 - Names one typo from a brand can be legitimate. `ordinaryWords` in `heuristics.json` exempts words such as "switch" and "discard"; other collisions are possible, and brand names on other endings (`xbox.org`) are flagged whoever owns them.
 - The navigation paths marked "not covered" above. Covering them needs `webNavigation` or `webRequest` and is left for a later version.
 - Phishing pages on legitimate hosts (a "free robux" page on a free site builder) are judged by their hostname only.
@@ -88,7 +91,7 @@ With the extension loaded, open [docs/demo.md](docs/demo.md) on GitHub for click
 
 | Trick | Example | Reason code |
 |---|---|---|
-| Typosquat (edit distance, incl. swapped letters) | `steamcommnuity.com`, `roblex.com` | `typosquat` |
+| Typosquat (edit distance, incl. swapped letters) | `steamcommnuity.com`, `roblex.com`, `staem-login.com` | `typosquat` |
 | Lookalike characters (`rn`→`m`, `0`→`o`, `l`/`i`, Cyrillic/Greek) | `stearncommunity.com`, `d1sc0rd.com`, `rоblox.com` | `homoglyph`, `mixed-scripts`, `non-ascii` |
 | Official name on another ending | `steamcommunity.ru` | `other-tld` |
 | Official domain used as a subdomain, or spanning the domain boundary | `steamcommunity.com.evil.xyz`, `steamcommunity.com-trade.ru`, `r0blox.evil.test` | `subdomain-impersonation` |

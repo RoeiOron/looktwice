@@ -5,7 +5,7 @@
  *                                       bait         extra       site
  */
 
-import { defaultConfig, officialNamesFrom, typoWeight, type DetectorConfig } from "./detector";
+import { defaultConfig, misspelledBrandIn, officialNamesFrom, typoWeight, type DetectorConfig } from "./detector";
 import { skeleton } from "./homoglyph";
 import { parseTarget } from "./normalize";
 
@@ -47,6 +47,7 @@ function baitIn(prefix: string, config: DetectorConfig): string | undefined {
 
   return prefix.split(".").find((label) =>
     config.distinctiveBrands.some((brand) => label.includes(brand))
+    || misspelledBrandIn(label, config) !== undefined
     || officialNames.some((entry) => entry.label.length >= 4
       && (skeleton(label) === entry.skel || typoWeight(label, entry, config) > 0)));
 }

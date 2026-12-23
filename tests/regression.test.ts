@@ -213,12 +213,43 @@ describe("glued brand names and item bait (v0.4.0)", () => {
   ]);
 });
 
+describe("misspelled brand words (v0.5.1)", () => {
+  table([
+    ["https://staem.test/", "warn", "typosquat"], // swapped letters
+    ["https://st3am-login.test/", "warn", "typosquat"], // lookalike character
+    ["https://orckstar.test/", "warn", "typosquat"],
+    ["https://rockstr-login.test/", "warn", "typosquat"],
+    ["https://pokemogo.test/", "warn", "typosquat"],
+    ["https://d1sc0rd-nitro.test/", "warn", "homoglyph"],
+    ["https://dota2-market.test/", "warn", "brand-combo"],
+    ["https://staem.example.test/", "warn", "subdomain-impersonation"],
+    // Real words one letter from a short brand.
+    ["https://stream.test/", "safe"],
+    ["https://team.test/", "safe"],
+    ["https://stem.test/", "safe"],
+    ["https://box.test/", "safe"],
+    ["https://rockstor.test/", "safe"],
+  ]);
+});
+
+describe("page paths and official sites (v0.5.1)", () => {
+  table([
+    // An article's address must not turn a fan site into a warning.
+    ["https://nintendolife.com/news/nintendo-switch-free-games", "quiet"],
+    ["https://minecraftshop.com/collections/skins", "safe", "official"],
+    ["https://www.garena.kr/", "safe", "official"],
+    ["https://www.garena.co.id/", "safe", "official"],
+    ["https://pokemongo.com/", "safe", "official"],
+  ]);
+});
+
 describe("splitAddress() separates bait from the real site", () => {
   it.each([
     ["https://roblox.com.rewards.example.test/", "bait:roblox.com extra:.rewards. site:example.test"],
     ["https://login.steamcommunity.com.example.test/x", "extra:login. bait:steamcommunity.com extra:. site:example.test"],
     ["https://r0blox.example.test/", "bait:r0blox extra:. site:example.test"],
     ["https://discord.com@example.test/", "bait:discord.com@ site:example.test"],
+    ["https://staem.example.test/", "bait:staem extra:. site:example.test"],
     ["https://d1sc0rd.test/", "site:d1sc0rd.test"],
     ["https://www.example.test/", "extra:www. site:example.test"],
     ["http://185.244.25.10/steam", "site:185.244.25.10"],

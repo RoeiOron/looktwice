@@ -108,6 +108,7 @@ const POINTS = {
   officialNamePlusWords: 50, // discord-nitro
   officialNameInsideLongerName: 35, // robloxden: often a fan site, so kept low
   brandWord: 40, // free-robux
+  misspelledBrandWord: 45, // staem-login, st3am-login
   brandInsideWord: 15, // steamdb
   distinctiveBrandInside: 35, // pubgmap: often a fan site, so not enough alone
   officialDomainInFront: 65, // steamcommunity.com.evil.xyz
@@ -171,7 +172,7 @@ export function detect(input: string, options: DetectOptions = {}): Verdict {
     return { ...names, score: 0, level: "safe", reasons: [reason], brand: official.brand };
   }
 
-  // Order matters: the path-keyword and brand+bait checks depend on earlier findings.
+  // Order matters: the brand+bait and path checks depend on earlier findings.
   const found: Findings = { reasons: [] };
   checkBlocklist(target, config, found);
   checkTextBeforeAt(target, officialNames, config, found);
@@ -185,10 +186,9 @@ export function detect(input: string, options: DetectOptions = {}): Verdict {
   checkBrandPlusBait(target, config, found);
   checkItemPlusBait(target, config, found);
   checkBrandPlusNumber(target, config, found);
+  checkPath(target, config, found);
 
-  let score = 0;
-  for (const reason of found.reasons) score += reason.weight;
-  score = Math.min(100, score);
+  const score = Math.min(100, totalPoints(found));
   found.reasons.sort((a, b) => b.weight - a.weight);
 
   return { ...names, score, level: levelFor(score), reasons: found.reasons, brand: found.brand };
@@ -203,6 +203,10 @@ interface Findings {
 
 function add(found: Findings, code: ReasonCode, weight: number, message: string): void {
   found.reasons.push({ code, weight, message });
+}
+
+function totalPoints(found: Findings): number {
+  return found.reasons.reduce((sum, reason) => sum + reason.weight, 0);
 }
 
 /** Sets the imitated brand unless an earlier check already did. */
@@ -240,6 +244,11 @@ export function officialNamesFrom(config: DetectorConfig): OfficialName[] {
 /** Letter-only words: "free-robux2" → ["free", "robux"]. */
 function wordsIn(text: string): string[] {
   return text.split(/[^\p{L}]+/u).filter((word) => word !== "");
+}
+
+/** Pieces between dots and hyphens, digits kept: "st3am-login" → ["st3am", "login"]. */
+function piecesOf(text: string): string[] {
+  return text.split(/[.\-_]+/).filter((piece) => piece !== "");
 }
 
 /**
@@ -324,7 +333,7 @@ function checkLookalikeName(target: ParsedTarget, officialNames: OfficialName[],
     const suffixMatch = closestOfficialName(withSuffix, false, spanning, config);
     if (suffixMatch) matches.push(suffixMatch);
   }
-  for (const word of wordsIn(target.label)) {
+  for (const word of new Set([...wordsIn(target.label), ...piecesOf(target.label)])) {
     if (word === target.label) continue;
     const wordMatch = closestOfficialName(word, false, officialNames, config);
     if (wordMatch) matches.push(wordMatch);
@@ -348,6 +357,11 @@ function checkLookalikeName(target: ParsedTarget, officialNames: OfficialName[],
   const brandWord = config.brands.find((brand) => words.includes(brand));
   if (brandWord) {
     add(found, "brand-name", POINTS.brandWord, `Uses the gaming brand "${brandWord}" in a non-official domain`);
+    return;
+  }
+  const misspelled = misspelledBrandIn(target.label, config);
+  if (misspelled) {
+    add(found, "typosquat", POINTS.misspelledBrandWord, `Misspelling of the gaming brand "${misspelled}"`);
     return;
   }
   const distinctive = distinctiveBrandIn(target.label, config);
@@ -411,6 +425,27 @@ export function typoWeight(name: string, official: OfficialName, config: Detecto
   return 0;
 }
 
+/** The brand keyword that a piece of `text` misspells, if any. */
+export function misspelledBrandIn(text: string, config: DetectorConfig): string | undefined {
+  const pieces = piecesOf(text.toLowerCase());
+  return config.brands.find((brand) => pieces.some((piece) => misspellsBrand(piece, brand, config)));
+}
+
+/**
+ * Stricter than typoWeight, because brand keywords are short: "stream" and "team"
+ * are both one letter from "steam". Only long keywords accept any one-letter typo.
+ */
+function misspellsBrand(word: string, brand: string, config: DetectorConfig): boolean {
+  if (word === brand || brand.length < 5 || config.ordinaryWords.includes(word)) return false;
+  const skel = skeleton(word);
+  const brandSkel = skeleton(brand);
+  if (skel === brandSkel) return true; // st3am
+  const isOneTypo = Math.abs(skel.length - brandSkel.length) <= 1 && editDistance(skel, brandSkel) === 1;
+  if (!isOneTypo) return false;
+  if (isRearranged(word, brand)) return true; // staem
+  return brand.length >= 8 && skel[0] === brandSkel[0]; // rockstr
+}
+
 /** Same letters in another order: "rolobx" vs "roblox". */
 function isRearranged(a: string, b: string): boolean {
   if (a === b || a.length !== b.length) return false;
@@ -457,11 +492,12 @@ function checkSubdomain(target: ParsedTarget, officialNames: OfficialName[], con
     add(found, "subdomain-impersonation", POINTS.officialDomainInFront,
       `Starts with "${domainInFront.domain}" but the real site is ${target.registrableDomain}`);
   } else {
-    const parts = sub.split(/[.\-_]+/).filter((part) => part !== ""); // keep digits: "r0blox"
+    const parts = piecesOf(sub);
     const words = wordsIn(sub);
     const lookalike = officialNames.find((entry) =>
       entry.label.length >= 4 && parts.some((part) =>
         part !== entry.label && (skeleton(part) === entry.skel || typoWeight(part, entry, config) > 0)));
+    const misspelled = misspelledBrandIn(sub, config);
     const exactName = officialNames.find((entry) => entry.label.length >= 4 && words.includes(entry.label));
     const brandWord = exactName?.label ?? config.brands.find((brand) => words.includes(brand))
       ?? distinctiveBrandIn(sub, config);
@@ -470,6 +506,9 @@ function checkSubdomain(target: ParsedTarget, officialNames: OfficialName[], con
       suspectBrand(found, lookalike.brand);
       add(found, "subdomain-impersonation", POINTS.lookalikeInFront,
         `Puts a lookalike of "${lookalike.label}" in front of an unrelated site (${target.registrableDomain})`);
+    } else if (misspelled) {
+      add(found, "subdomain-impersonation", POINTS.lookalikeInFront,
+        `Puts a misspelling of "${misspelled}" in front of an unrelated site (${target.registrableDomain})`);
     } else if (brandWord) {
       add(found, "subdomain-brand", POINTS.brandInFront,
         `Puts the brand "${brandWord}" in front of an unrelated site (${target.registrableDomain})`);
@@ -517,15 +556,6 @@ function checkBaitWords(target: ParsedTarget, config: DetectorConfig, found: Fin
     const points = Math.min(POINTS.baitWordMax, inAddress.length * POINTS.baitWordEach);
     add(found, "lure-keyword", points, `Bait words in the address: ${longestOnly(inAddress).join(", ")}`);
   }
-
-  // Path keywords alone are weak evidence; count them only when something else was found.
-  if (found.reasons.length === 0) return;
-  const candidates = [...baitWords(config), ...config.brands];
-  const inPath = candidates.filter((word) => word.length >= 4 && target.path.includes(word) && !inAddress.includes(word));
-  if (inPath.length > 0) {
-    const points = Math.min(POINTS.pathWordMax, inPath.length * POINTS.pathWordEach);
-    add(found, "lure-path", points, `Bait words in the page path: ${inPath.slice(0, 4).join(", ")}`);
-  }
 }
 
 function checkHyphens(target: ParsedTarget, found: Findings): void {
@@ -562,5 +592,20 @@ function checkBrandPlusNumber(target: ParsedTarget, config: DetectorConfig, foun
   const address = `${target.subdomain}.${target.label}`;
   if (distinctiveBrandIn(address, config) && /\d{2,}/.test(address)) {
     add(found, "brand-number", POINTS.brandPlusNumber, "Puts a number next to a gaming brand, common for throwaway sites");
+  }
+}
+
+/**
+ * Words after the domain add points only to a raw IP or an address that already earns a warning.
+ * Otherwise any article on a fan site ("nintendolife.com/news/free-games") would get one.
+ */
+function checkPath(target: ParsedTarget, config: DetectorConfig, found: Findings): void {
+  if (totalPoints(found) < THRESHOLDS.medium && !target.isIp) return;
+  const inAddress = baitWordsInAddress(target, config);
+  const candidates = [...baitWords(config), ...config.brands];
+  const inPath = candidates.filter((word) => word.length >= 4 && target.path.includes(word) && !inAddress.includes(word));
+  if (inPath.length > 0) {
+    const points = Math.min(POINTS.pathWordMax, inPath.length * POINTS.pathWordEach);
+    add(found, "lure-path", points, `Bait words in the page path: ${inPath.slice(0, 4).join(", ")}`);
   }
 }
